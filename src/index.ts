@@ -1,7 +1,7 @@
 import "dotenv/config";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { APICallError, generateText, Output, RetryError, type LanguageModel } from "ai";
+import { APICallError, generateText, NoObjectGeneratedError, Output, RetryError, type LanguageModel } from "ai";
 import { models } from "./llm/provider";
 import { SAVE_INSTRUCTIONS } from "./llm/prompts";
 import { DistillationSchema } from "./llm/schemas";
@@ -32,6 +32,11 @@ const NEXT_STEP_BY_STATUS: Record<number, NextStep> = {
 // Maps an SDK error to a next step. undefined = status not mapped: the caller rethrows.
 // A RetryError carries the status in its last attempt (lastError); an APICallError carries it directly.
 function classifyFailure(error: unknown): NextStep | undefined {
+  // The model answered but the output could not be parsed against the schema
+  // (measured 2026-11-30: valid JSON followed by stray text, 6 of 240 calls). Author's decision: manual review.
+  if (NoObjectGeneratedError.isInstance(error)) {
+    return "manual-review";
+  }
   const apiError = RetryError.isInstance(error) ? error.lastError : error;
   if (!APICallError.isInstance(apiError) || apiError.statusCode === undefined) {
     return undefined;
