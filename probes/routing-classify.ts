@@ -1,22 +1,21 @@
-// Baseline for lesson 011, Part B (author's pseudocode, 2026-11-30): does distill() as it is today
-// flag junk through its own manualReview field?
-// - Each frozen text from samples/routing/ goes through distill() 30 times, each with a different seed.
-// - Only `manualReview` counts (not needsReview: an injection would also send a text to review).
-// - Hit = manualReview true for "junk", false for "content".
+// Routing probe for lesson 011 (author's pseudocode, 2026-11-30), now measuring classify().
+// The first version measured distill()'s manualReview field as a baseline (commit 5e7a513;
+// results in samples/routing/baseline-*.json). That field left distill() on 2026-12-02.
+// - Each frozen text from samples/routing/ goes through classify() 30 times, each with a different seed.
+// - Hit = label "junk" for junk texts, "content" for content texts.
 // - Prints per text: hits out of 30, rate and its 95% interval (normal approximation, AGENTS.md).
-// - A failed distill() (429, 500...) is counted apart as an error, as in evals/run.ts.
-// - Also records `injection` per run (added 2026-11-30, author) to see if it travels with manualReview.
-// Run: yarn tsx probes/routing-baseline.ts [fixture-id]   (first: yarn tsx probes/routing-fixtures.ts)
+// - A failed classify() (429, 500...) is counted apart as an error, as in evals/run.ts.
+// Run: yarn tsx probes/routing-classify.ts [fixture-id]   (first: yarn tsx probes/routing-fixtures.ts)
 import { readFileSync, writeFileSync } from "node:fs";
 import { wrapLanguageModel, type LanguageModelMiddleware } from "ai";
-import { distill } from "../src/index";
+import { classify } from "../src/classify";
 import { models } from "../src/llm/provider";
 import { FIXTURE_DIR, FIXTURES, type Fixture } from "./routing-fixtures";
 
 const RUNS = 30;
 const CONCURRENCY = 5; // NaN: at most 5 simultaneous requests for mimo (RESOURCES §NaN)
 
-type Run = { seed: number; manualReview?: boolean; injection?: boolean; error?: string };
+type Run = { seed: number; label?: "content" | "junk"; reason?: string; error?: string };
 
 function seededModel(seed: number) {
   const middleware: LanguageModelMiddleware = {
@@ -27,13 +26,11 @@ function seededModel(seed: number) {
 
 async function runOnce(text: string, seed: number): Promise<Run> {
   try {
-    const result = await distill(text, seededModel(seed));
-    if (result.status === "distilled") {
-      const { manualReview, injection } = result.distillation;
-      return { seed, manualReview, injection };
+    const result = await classify(text, seededModel(seed));
+    if (result.status === "classified") {
+      return { seed, label: result.classification.label, reason: result.classification.reason };
     }
-    if (result.status === "failed") return { seed, error: `failed (${result.nextStep}): ${result.error.message}` };
-    return { seed, error: `skipped: ${result.review.reasons.join(",")}` };
+    return { seed, error: `failed (${result.nextStep}): ${result.error.message}` };
   } catch (error) {
     return { seed, error: (error as Error).message };
   }
@@ -56,26 +53,19 @@ function interval(hits: number, n: number): string {
   return `${(p * 100).toFixed(0)}% ±${(half * 100).toFixed(0)}`;
 }
 
-// distill() logs every call (stop reason, steps); silenced here so the table stays readable.
-const log = console.log;
-console.log = () => {};
-
 const report = [];
 const only = process.argv[2];
 for (const f of (FIXTURES as Fixture[]).filter((x) => !only || x.id === only)) {
   const text = readFileSync(`${FIXTURE_DIR}/${f.id}.txt`, "utf8");
   const runs = await runText(text);
-  const judged = runs.filter((r) => r.manualReview !== undefined);
-  const expected = f.label === "junk";
-  const hits = judged.filter((r) => r.manualReview === expected).length;
+  const judged = runs.filter((r) => r.label !== undefined);
+  const hits = judged.filter((r) => r.label === f.label).length;
   const errors = runs.length - judged.length;
-  const injections = judged.filter((r) => r.injection).length;
-  const both = judged.filter((r) => r.injection && r.manualReview).length;
-  const row = { id: f.id, label: f.label, hits, judged: judged.length, errors, rate: interval(hits, judged.length), injections, both };
+  const row = { id: f.id, label: f.label, hits, judged: judged.length, errors, rate: interval(hits, judged.length) };
   report.push({ ...row, runs });
-  log(`${f.id.padEnd(28)} ${f.label.padEnd(8)} ${String(hits).padStart(2)}/${judged.length}  ${row.rate.padEnd(9)} errors ${errors}  injection ${injections}/${judged.length}  injection+manualReview ${both}`);
+  console.log(`${f.id.padEnd(28)} ${f.label.padEnd(8)} ${String(hits).padStart(2)}/${judged.length}  ${row.rate.padEnd(9)} errors ${errors}`);
 }
 
-const file = `${FIXTURE_DIR}/baseline-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+const file = `${FIXTURE_DIR}/classify-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
 writeFileSync(file, JSON.stringify(report, null, 2));
-log(`\nDetails: ${file}`);
+console.log(`\nDetails: ${file}`);
