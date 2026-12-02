@@ -5,19 +5,12 @@ import { APICallError, generateText, NoObjectGeneratedError, Output, RetryError,
 import { models } from "./llm/provider";
 import { SAVE_INSTRUCTIONS } from "./llm/prompts";
 import { DistillationSchema } from "./llm/schemas";
-import {
-  checkInput,
-  checkOutput,
-  decideReview,
-  type Distillation,
-  type ReviewDecision,
-} from "./utils/review";
+import { checkOutput, decideReview, type Distillation, type ReviewDecision } from "./utils/review";
 import { loadDeclared } from "./data/declared";
 
-type NextStep = "retry-later" | "manual-review" | "fix-config";
+export type NextStep = "retry-later" | "manual-review" | "fix-config";
 
 type DistillResult =
-  | { status: "skipped"; review: ReviewDecision }
   | { status: "distilled"; distillation: Distillation; review: ReviewDecision }
   | { status: "failed"; nextStep: NextStep; error: Error };
 
@@ -31,7 +24,7 @@ const NEXT_STEP_BY_STATUS: Record<number, NextStep> = {
 
 // Maps an SDK error to a next step. undefined = status not mapped: the caller rethrows.
 // A RetryError carries the status in its last attempt (lastError); an APICallError carries it directly.
-function classifyFailure(error: unknown): NextStep | undefined {
+export function classifyFailure(error: unknown): NextStep | undefined {
   // The model answered but the output could not be parsed against the schema
   // (measured 2026-11-30: valid JSON followed by stray text, 6 of 240 calls). Author's decision: manual review.
   if (NoObjectGeneratedError.isInstance(error)) {
@@ -49,11 +42,6 @@ export async function distill(
   model: LanguageModel = models.saveModel,
   declaredPath?: string,
 ): Promise<DistillResult> {
-  const inputReasons = checkInput(content);
-  if (inputReasons.length > 0) {
-    return { status: "skipped", review: decideReview(inputReasons) };
-  }
-
   // Part C, option "instructions": the declared list goes in the trusted instructions,
   // never in the prompt (the prompt is external content). Own try: a failure here is local config.
   let declared: ReturnType<typeof loadDeclared>;

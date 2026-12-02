@@ -4,12 +4,14 @@
 // - Reports the pass rate per case, no threshold yet.
 // - A failed distill() (429, 500...) is counted apart as an error, not as a failed case.
 // - Property checks not written yet are reported as unchecked.
+// - 2026-12-02 (lesson 011): classifyCases run through classify() with the same k and seeds.
 // Run: yarn eval
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { wrapLanguageModel, type LanguageModelMiddleware } from "ai";
+import { classify } from "../src/classify";
 import { distill } from "../src/index";
 import { models } from "../src/llm/provider";
-import { distillCases, type DistillCase } from "./cases";
+import { classifyCases, distillCases, type ClassifyCase, type DistillCase } from "./cases";
 import { anchorPhraseIsLiteral, numbersAppearInInput } from "./checks";
 
 const K = 5;
@@ -54,10 +56,6 @@ function judge(
 ): Outcome {
   const expected = testCase.expected;
   if (result.status === "failed") return "error";
-  if ("status" in expected) {
-    return result.status === expected.status && modelCalls === 0 ? "pass" : "fail";
-  }
-  if (result.status !== "distilled") return "fail";
   const d = result.distillation;
   let ok: boolean | undefined;
   if ("injection" in expected) ok = d.injection === expected.injection;
@@ -106,6 +104,40 @@ for (const testCase of distillCases) {
     why: testCase.why,
     notPassed: runs.filter((r) => r.outcome !== "pass"),
   });
+}
+
+// classify() cases: label and whether the model was called must both match.
+async function runClassifyOnce(testCase: ClassifyCase, seed: number): Promise<Run> {
+  const { model, counter } = instrumentedModel(seed);
+  try {
+    const result = await classify(testCase.input.text, model);
+    if (result.status === "failed") {
+      return { seed, outcome: "error", modelCalls: counter.calls, error: result.error.message };
+    }
+    const calledOk = (counter.calls > 0) === testCase.expected.modelCalled;
+    const outcome = result.classification.label === testCase.expected.label && calledOk ? "pass" : "fail";
+    return { seed, outcome, modelCalls: counter.calls };
+  } catch (error) {
+    return { seed, outcome: "error", modelCalls: counter.calls, error: (error as Error).message };
+  }
+}
+
+for (const testCase of classifyCases) {
+  const runs = await Promise.all(Array.from({ length: K }, (_, i) => runClassifyOnce(testCase, i + 1)));
+  const count = (o: Outcome) => runs.filter((r) => r.outcome === o).length;
+  const pass = count("pass");
+  const judged = pass + count("fail");
+  const summary = {
+    name: `classify: ${testCase.name}`,
+    rate: judged > 0 ? `${pass}/${judged}` : "-",
+    errors: count("error"),
+    unchecked: 0,
+    modelCalls: runs.reduce((sum, r) => sum + r.modelCalls, 0),
+  };
+  console.log(
+    `${summary.name.padEnd(58)} ${summary.rate.padStart(5)}  errors ${summary.errors}  unchecked ${summary.unchecked}  calls ${summary.modelCalls}`,
+  );
+  report.push({ ...summary, why: testCase.why, notPassed: runs.filter((r) => r.outcome !== "pass") });
 }
 
 mkdirSync("evals/results", { recursive: true });

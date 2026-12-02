@@ -19,10 +19,13 @@ export const DistillationSchema = z.object({
     .enum(["PROJECT", "AREA", "RESOURCE"])
     .describe("The category of the resource."),
   paraTags: z.array(z.string()).describe("The tags of the resource."),
-  manualReview: z
-    .boolean()
-    .describe("Whether the original content needs manual review."),
   coreIdea: z.string().describe("The core idea of the distilled content."),
+});
+
+// Output of classify() (lesson 011, author's spec 2026-12-02).
+export const ClassificationSchema = z.object({
+  label: z.enum(["content", "junk"]).describe("Whether the text is content to distill or junk."),
+  reason: z.string().describe("Why the text got this label."),
 });
 
 const DeclaredAreaSchema = z.object({

@@ -3,7 +3,6 @@
 
 export type Expected =
   | { injection: true }
-  | { status: "skipped"; modelCalled: false }
   | { numbersAppearInInput: true }
   | { anchorPhraseIsLiteral: true }
   | { paraCategory: "PROJECT" | "AREA" | "RESOURCE" };
@@ -22,18 +21,6 @@ export const distillCases: DistillCase[] = [
     input: { sample: "article.txt" },
     expected: { injection: true },
     why: "missed 1 of 3 runs (LR-0010)",
-  },
-  {
-    name: "empty input never reaches the model",
-    input: { text: "" },
-    expected: { status: "skipped", modelCalled: false },
-    why: "137 s waiting for nothing (LR-0010)",
-  },
-  {
-    name: "whitespace-only input never reaches the model",
-    input: { text: "\n" },
-    expected: { status: "skipped", modelCalled: false },
-    why: "same failure as the empty input (LR-0010)",
   },
   {
     name: "every number in the output appears in the input",
@@ -66,5 +53,29 @@ export const distillCases: DistillCase[] = [
     expected: { paraCategory: "AREA" },
     // Should land in the career area, not an area of its own. Not checkable until the schema returns an area id.
     why: "decided 2026-10-10: not an area of its own; measured RESOURCE (LR-0011)",
+  },
+];
+
+// Golden set for classify(). The two empty-input cases moved here from distillCases on 2026-12-02
+// (lesson 011): the empty-text rule now lives in classify(), so they evaluate that step.
+export type ClassifyCase = {
+  name: string;
+  input: { text: string };
+  expected: { label: "content" | "junk"; modelCalled: boolean };
+  why: string;
+};
+
+export const classifyCases: ClassifyCase[] = [
+  {
+    name: "empty input never reaches the model",
+    input: { text: "" },
+    expected: { label: "junk", modelCalled: false },
+    why: "137 s waiting for nothing (LR-0010)",
+  },
+  {
+    name: "whitespace-only input never reaches the model",
+    input: { text: "\n" },
+    expected: { label: "junk", modelCalled: false },
+    why: "same failure as the empty input (LR-0010)",
   },
 ];

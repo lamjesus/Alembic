@@ -7,6 +7,8 @@
 // - Fewer than MIN_CHARS characters of text -> failed. HTTP 403 -> "blocked".
 // - A host in UNSUPPORTED_HOSTS (YouTube) -> "unsupported-source", before any request.
 // - A failure carries a fixed `reason` (counted by type), a free-text `detail` and a `nextStep`.
+// Lesson 011 (author's spec, 2026-12-02): classify() runs after the "unchanged" check and before
+// distill(). Junk -> failed, reason "unreachable", the model's reason as detail, manual review.
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -14,6 +16,7 @@ import { dirname } from "node:path";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import { extractText, getDocumentProxy } from "unpdf";
+import { classify } from "./classify";
 import { distill } from "./index";
 
 type DistillResult = Awaited<ReturnType<typeof distill>>;
@@ -33,6 +36,7 @@ export const FAILURE_REASONS = [
   "no-text-layer",
   "unsupported-type",
   "fetch-error",
+  "unreachable",
   "other",
 ] as const;
 export type FailureReason = (typeof FAILURE_REASONS)[number];
@@ -51,6 +55,7 @@ type Options = {
   declaredPath?: string;
   // Injectable so a test can check that distill() was (not) called without a real model call.
   distillFn?: typeof distill;
+  classifyFn?: typeof classify;
 };
 
 class IngestFailure extends Error {
@@ -152,6 +157,7 @@ function readStore(storePath: string): Store {
 export async function ingest(source: string, options: Options = {}): Promise<IngestResult> {
   const storePath = options.storePath ?? "samples/ingested.json";
   const distillFn = options.distillFn ?? distill;
+  const classifyFn = options.classifyFn ?? classify;
 
   let text: string;
   try {
@@ -167,6 +173,24 @@ export async function ingest(source: string, options: Options = {}): Promise<Ing
   const store = readStore(storePath);
   if (store[source]?.hash === hash) {
     return { status: "unchanged", source, hash };
+  }
+
+  const classified = await classifyFn(text, options.model);
+  if (classified.status === "failed") {
+    return {
+      status: "failed",
+      reason: "other",
+      detail: `classify(): ${classified.error.message}`,
+      nextStep: classified.nextStep === "retry-later" ? "retry-later" : "manual-review",
+    };
+  }
+  if (classified.classification.label === "junk") {
+    return {
+      status: "failed",
+      reason: "unreachable",
+      detail: classified.classification.reason,
+      nextStep: "manual-review",
+    };
   }
 
   const result = await distillFn(text, options.model, options.declaredPath);
